@@ -1,0 +1,9 @@
+# Install torch first from the CPU index (see .github/workflows/render.yml):
+#   pip install "torch==2.11.*" "torchaudio==2.11.*" torchvision torchcodec --index-url https://download.pytorch.org/whl/cpu
+silma-tts==1.0.5
+filelock<4
+soundfile
+numpy
+pillow>=11
+httpx
+cryptography

@@ -1,0 +1,65 @@
+# Renders one video job sent by biamterdex/orynx-content-engine. Manual dispatch only (by an account
+# with write access, or the engine's token); no pull_request trigger, so secrets never reach forks.
+# The job arrives encrypted and the outputs leave encrypted: nothing unapproved is readable here.
+name: render
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Job id (item slug and version)"
+        required: true
+      job:
+        description: "Encrypted job (base64)"
+        required: true
+
+concurrency:
+  group: render
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: ffmpeg (with shared libraries) and libraqm
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libraqm0
+      - name: Install (CPU torch, SILMA TTS)
+        run: |
+          pip install --quiet "torch==2.11.*" "torchaudio==2.11.*" torchvision torchcodec --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet -r requirements.txt
+      - name: Model weights
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-silma-tts-v1
+      - name: Pixabay results (kept 24 hours, Pixabay's rule)
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: pixabay-${{ github.run_id }}
+          restore-keys: pixabay-
+      - name: Render
+        env:
+          JOB: ${{ inputs.job }}
+          MEDIA_ENCRYPTION_KEY: ${{ secrets.MEDIA_ENCRYPTION_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          VOICE_REFERENCE_OPUS_B64: ${{ secrets.VOICE_REFERENCE_OPUS_B64 }}
+          VOICE_REFERENCE_TEXT: ${{ secrets.VOICE_REFERENCE_TEXT }}
+        run: |
+          printf '%s' "$JOB" > job.enc
+          python -m render job.enc out 2>&1 | grep -v -E "it/s\]|Input text|Text chunk" | tail -5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: render-${{ inputs.job_id }}
+          path: out/*.enc
+          retention-days: 7
