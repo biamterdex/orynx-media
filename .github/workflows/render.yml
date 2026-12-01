@@ -31,8 +31,13 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements.txt
-      - name: ffmpeg (with shared libraries) and libraqm
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libraqm0
+      - name: ffmpeg (with shared libraries) and libraqm, only if missing
+        run: |
+          if command -v ffmpeg >/dev/null && ldconfig -p | grep -q libavdevice && ldconfig -p | grep -q libraqm; then
+            echo "already installed"
+          else
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg libraqm0
+          fi
       - name: Install (CPU torch, SILMA TTS)
         run: |
           pip install --quiet "torch==2.11.*" "torchaudio==2.11.*" torchvision torchcodec --index-url https://download.pytorch.org/whl/cpu
