@@ -11,7 +11,9 @@ Job shape (written by orynx-content-engine, already approved-quality text; nothi
   "beats": [{"screen": "…", "subtitle": "…", "voice_script": "<fully vowel-marked>",
              "keywords": ["robot arm"], "source": "The Robot Report", "end": false}, …]
 }
-The voice script must be fully vowel-marked (the engine's tashkeel pipeline); SILMA's own diacritizer
+With "recording": {"asset_id": …} the founder's own voice note is used instead of SILMA (render/recording.py),
+split into one piece per beat at the pauses; the voice scripts are then not needed.
+Otherwise the voice script must be fully vowel-marked (the engine's tashkeel pipeline); SILMA's own diacritizer
 stays off, so it never sees partly marked text.
 """
 
@@ -226,7 +228,17 @@ def render(job: dict, out_dir: Path, *, pixabay_key: str | None, cache: Path) ->
     work.mkdir(parents=True, exist_ok=True)
     beats = job["beats"]
     t = time.monotonic()
-    voices, who = synthesise([b["voice_script"] for b in beats], job.get("voice", {}), work)
+    if job.get("recording"):
+        from . import recording
+
+        data, rec_sr = recording.fetch(job["recording"]["asset_id"], work, FFMPEG)
+        voices, who = [], "founder recording"
+        for n, piece in enumerate(recording.split(data, rec_sr, [b["subtitle"] for b in beats])):
+            p = work / f"voice-{n}.wav"
+            sf.write(p, piece, rec_sr)
+            voices.append(p)
+    else:
+        voices, who = synthesise([b["voice_script"] for b in beats], job.get("voice", {}), work)
     timings["voice"] = time.monotonic() - t
 
     audio, sr, durations = [], 24000, []
@@ -281,7 +293,8 @@ def render(job: dict, out_dir: Path, *, pixabay_key: str | None, cache: Path) ->
               "no text in safe zones": [not problems, "; ".join(problems) or "ok"]}
     timings["total"] = time.monotonic() - t0
     manifest = {"job_id": job.get("job_id"), "duration_s": round(duration, 1), "size_mb": round(size_mb, 2),
-                "voice": f"SILMA TTS (Apache-2.0), reference: {who}", "review_only": who != "founder", "music": "none",
+                "voice": "the founder's own recording" if who == "founder recording" else f"SILMA TTS (Apache-2.0), reference: {who}",
+                "review_only": who not in ("founder", "founder recording"), "music": "none",
                 "timings_s": {k: round(v, 1) for k, v in timings.items()},
                 "checks": {k: {"ok": ok, "value": v} for k, (ok, v) in checks.items()}, "beats": manifest_beats}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))

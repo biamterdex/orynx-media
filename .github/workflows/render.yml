@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write   # reads the founder's encrypted recording from a draft release (drafts need write access)
 
 jobs:
   render:
@@ -60,6 +60,7 @@ jobs:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           VOICE_REFERENCE_OPUS_B64: ${{ secrets.VOICE_REFERENCE_OPUS_B64 }}
           VOICE_REFERENCE_TEXT: ${{ secrets.VOICE_REFERENCE_TEXT }}
+          GITHUB_TOKEN: ${{ github.token }}   # only to download the recording asset of this job
         run: |
           printf '%s' "$JOB" > job.enc
           python -m render job.enc out 2>&1 | grep -v -E "it/s\]|Input text|Text chunk" | tail -5
