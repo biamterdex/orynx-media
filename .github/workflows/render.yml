@@ -60,6 +60,8 @@ jobs:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           VOICE_REFERENCE_OPUS_B64: ${{ secrets.VOICE_REFERENCE_OPUS_B64 }}
           VOICE_REFERENCE_TEXT: ${{ secrets.VOICE_REFERENCE_TEXT }}
+          VOICE_REFERENCE_EN_OPUS_B64: ${{ secrets.VOICE_REFERENCE_EN_OPUS_B64 }}   # English videos (13 Dec 2026)
+          VOICE_REFERENCE_EN_TEXT: ${{ secrets.VOICE_REFERENCE_EN_TEXT }}
           GITHUB_TOKEN: ${{ github.token }}   # only to download the recording asset of this job
         run: |
           printf '%s' "$JOB" > job.enc

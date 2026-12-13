@@ -1,20 +1,25 @@
-"""Job (JSON) → 1080×1920 Arabic MP4: speaking voice only (SILMA TTS), Pixabay clips or branded motion
-graphics, Arabic text drawn with Pillow + raqm outside the platform safe zones, ffmpeg composition.
+"""Job (JSON) → 1080×1920 MP4: speaking voice only (SILMA TTS), Pixabay clips or branded motion graphics,
+Arabic text (on-screen lines and subtitles) drawn with Pillow + raqm outside the platform safe zones, ffmpeg
+composition.
 
 Job shape (written by orynx-content-engine, already approved-quality text; nothing here writes text):
 {
   "job_id": "2026-12-02-news-v3",
-  "voice": {"speed": 0.7, "nfe_step": 16},
+  "voice": {"lang": "en", "speed": 1.0, "nfe_step": 16},
   "stock": {"min_width": 1280, "min_height": 720, "min_duration_s": 4, "categories": [...],
             "preferred_tags": [...], "avoid_tags": [...]},
   "site": "orynxrobotics.com",
-  "beats": [{"screen": "…", "subtitle": "…", "voice_script": "<fully vowel-marked>",
+  "beats": [{"screen": "…", "subtitle": "…", "voice_script": "…",
              "keywords": ["robot arm"], "source": "The Robot Report", "end": false}, …]
 }
+The voice speaks `voice.lang` (since 13 Dec 2026 English: the voice script is the English line and the
+subtitle its Arabic version; "ar" or no lang: the subtitle is spoken, from a fully vowel-marked voice script
+made by the engine's tashkeel pipeline; SILMA's own diacritizer stays off, so it never sees partly marked text).
+The founder's voice is cloned from a reference in the secrets, one per language: VOICE_REFERENCE_OPUS_B64 +
+VOICE_REFERENCE_TEXT (Arabic), VOICE_REFERENCE_EN_OPUS_B64 + VOICE_REFERENCE_EN_TEXT (English; cloning
+English from the Arabic reference garbles it, so without the English one the render is review-only).
 With "recording": {"asset_id": …} the founder's own voice note is used instead of SILMA (render/recording.py),
-split into one piece per beat at the pauses; the voice scripts are then not needed.
-Otherwise the voice script must be fully vowel-marked (the engine's tashkeel pipeline); SILMA's own diacritizer
-stays off, so it never sees partly marked text.
+split into one piece per beat at the pauses; the voice scripts are then only used to place the cuts.
 """
 
 import base64
@@ -52,35 +57,48 @@ def run(cmd: list[str]) -> None:
 # --- voice ---
 
 
-def reference(work: Path) -> tuple[Path, str, str]:
-    """The founder's voice from the secrets VOICE_REFERENCE_OPUS_B64 + VOICE_REFERENCE_TEXT; without them,
-    SILMA's sample voice, and the manifest says the render is for review only."""
-    if os.environ.get("VOICE_REFERENCE_OPUS_B64") and os.environ.get("VOICE_REFERENCE_TEXT"):
-        opus, wav = work / "ref.opus", work / "ref.wav"
-        opus.write_bytes(base64.b64decode(os.environ["VOICE_REFERENCE_OPUS_B64"]))
-        run([FFMPEG, "-y", "-loglevel", "error", "-i", str(opus), "-ar", "24000", "-ac", "1", str(wav)])
-        opus.unlink()
-        return wav, os.environ["VOICE_REFERENCE_TEXT"].strip(), "founder"
+REFERENCE_SECRETS = {"ar": ("VOICE_REFERENCE_OPUS_B64", "VOICE_REFERENCE_TEXT"),
+                     "en": ("VOICE_REFERENCE_EN_OPUS_B64", "VOICE_REFERENCE_EN_TEXT")}
+
+
+def reference(work: Path, lang: str = "ar") -> tuple[Path, str, str, str | None]:
+    """The founder's voice for `lang` from its secrets. Returns (wav, transcript, who, review_reason): an
+    English job without the English reference uses the Arabic one, review-only; without any, SILMA's sample
+    voice, review-only."""
+    for ref_lang in dict.fromkeys([lang, "ar"]):
+        audio, text = REFERENCE_SECRETS.get(ref_lang, REFERENCE_SECRETS["ar"])
+        if os.environ.get(audio) and os.environ.get(text):
+            opus, wav = work / "ref.opus", work / "ref.wav"
+            opus.write_bytes(base64.b64decode(os.environ[audio]))
+            run([FFMPEG, "-y", "-loglevel", "error", "-i", str(opus), "-ar", "24000", "-ac", "1", str(wav)])
+            opus.unlink()
+            if ref_lang == lang:
+                return wav, os.environ[text].strip(), "founder", None
+            return wav, os.environ[text].strip(), "founder (Arabic reference)", (
+                "English voice cloned from the Arabic reference (it garbles English): send an English voice sample "
+                "once (secrets VOICE_REFERENCE_EN_OPUS_B64 + VOICE_REFERENCE_EN_TEXT), or reply with a voice note")
     import silma_tts
 
-    return Path(silma_tts.api.__file__).parent / "infer/ref_audio_samples/ar.ref.24k.wav", SILMA_SAMPLE_TEXT, "sample (review only)"
+    return (Path(silma_tts.api.__file__).parent / "infer/ref_audio_samples/ar.ref.24k.wav", SILMA_SAMPLE_TEXT,
+            "sample (review only)", None)
 
 
-def synthesise(scripts: list[str], voice: dict, work: Path) -> tuple[list[Path], str]:
+def synthesise(scripts: list[str], voice: dict, work: Path) -> tuple[list[Path], str, str | None]:
     from silma_tts.api import SilmaTTS
 
-    ref, ref_text, who = reference(work)
+    lang = voice.get("lang", "ar")
+    ref, ref_text, who, review_reason = reference(work, lang)
     tts = SilmaTTS(device="cpu", force_tashkeel=False)
     paths = []
     for n, text in enumerate(scripts):
         p = work / f"voice-{n}.wav"
         tts.infer(ref_file=str(ref), ref_text=ref_text, gen_text=text, nfe_step=voice.get("nfe_step", 16), seed=7,
-                  speed=voice.get("speed", 0.7), file_wave=str(p), normalize_numbers=False, force_tashkeel=False,
-                  show_info=lambda *a: None)
+                  speed=voice.get("speed", 0.7), file_wave=str(p), normalize_numbers=lang == "en",
+                  force_tashkeel=False, show_info=lambda *a: None)
         paths.append(p)
     if ref.parent == work:
         ref.unlink()  # the founder's voice never stays on disk longer than needed
-    return paths, who
+    return paths, who, review_reason
 
 
 # --- text images ---
@@ -232,13 +250,14 @@ def render(job: dict, out_dir: Path, *, pixabay_key: str | None, cache: Path) ->
         from . import recording
 
         data, rec_sr = recording.fetch(job["recording"]["asset_id"], work, FFMPEG)
-        voices, who = [], "founder recording"
-        for n, piece in enumerate(recording.split(data, rec_sr, [b["subtitle"] for b in beats])):
+        voices, who, review_reason = [], "founder recording", None
+        english = job.get("voice", {}).get("lang") == "en"
+        for n, piece in enumerate(recording.split(data, rec_sr, [b["voice_script"] if english else b["subtitle"] for b in beats])):
             p = work / f"voice-{n}.wav"
             sf.write(p, piece, rec_sr)
             voices.append(p)
     else:
-        voices, who = synthesise([b["voice_script"] for b in beats], job.get("voice", {}), work)
+        voices, who, review_reason = synthesise([b["voice_script"] for b in beats], job.get("voice", {}), work)
     timings["voice"] = time.monotonic() - t
 
     audio, sr, durations = [], 24000, []
@@ -294,7 +313,9 @@ def render(job: dict, out_dir: Path, *, pixabay_key: str | None, cache: Path) ->
     timings["total"] = time.monotonic() - t0
     manifest = {"job_id": job.get("job_id"), "duration_s": round(duration, 1), "size_mb": round(size_mb, 2),
                 "voice": "the founder's own recording" if who == "founder recording" else f"SILMA TTS (Apache-2.0), reference: {who}",
+                "voice_lang": job.get("voice", {}).get("lang", "ar"),
                 "review_only": who not in ("founder", "founder recording"), "music": "none",
+                **({"review_reason": review_reason} if review_reason else {}),
                 "timings_s": {k: round(v, 1) for k, v in timings.items()},
                 "checks": {k: {"ok": ok, "value": v} for k, (ok, v) in checks.items()}, "beats": manifest_beats}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
