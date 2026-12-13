@@ -1,7 +1,7 @@
 """python -m render JOB_FILE OUT_DIR
 
 JOB_FILE holds the encrypted job (base64 text). Writes OUT_DIR/video.mp4.enc and OUT_DIR/manifest.json.enc
-and prints a summary without any script text. Secrets used: MEDIA_ENCRYPTION_KEY, PIXABAY_API_KEY,
+and prints a summary without any script text. Secrets used: MEDIA_ENCRYPTION_KEY, PIXABAY_API_KEY, GEMINI_IMAGE_API_KEY (AI illustrations),
 VOICE_REFERENCE_OPUS_B64 + VOICE_REFERENCE_TEXT (the founder's voice, Arabic) and VOICE_REFERENCE_EN_OPUS_B64 +
 VOICE_REFERENCE_EN_TEXT (English; without the job language's reference the render is marked review only); GITHUB_TOKEN when the job carries the founder's own recording (render/recording.py)."""
 

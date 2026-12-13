@@ -18,11 +18,15 @@ made by the engine's tashkeel pipeline; SILMA's own diacritizer stays off, so it
 The founder's voice is cloned from a reference in the secrets, one per language: VOICE_REFERENCE_OPUS_B64 +
 VOICE_REFERENCE_TEXT (Arabic), VOICE_REFERENCE_EN_OPUS_B64 + VOICE_REFERENCE_EN_TEXT (English; cloning
 English from the Arabic reference garbles it, so without the English one the render is review-only).
+With "visuals": {"provider": "gemini", "model": …, "aspect_ratio": "9:16", "label": "…"} beats that carry an
+"image_prompt" get an AI illustration (render/imagegen.py, secret GEMINI_IMAGE_API_KEY) with a slow zoom and the
+on-screen label; if it fails, Pixabay stock, else motion graphics.
 With "recording": {"asset_id": …} the founder's own voice note is used instead of SILMA (render/recording.py),
 split into one piece per beat at the pauses; the voice scripts are then only used to place the cuts.
 """
 
 import base64
+import io
 import json
 import os
 import shutil
@@ -34,7 +38,7 @@ import numpy as np
 import soundfile as sf
 from PIL import Image, ImageDraw
 
-from . import stock
+from . import imagegen, stock
 from .text import BRAND, PALETTE, Style, balanced, width, wrap
 
 W, H, FPS = 1080, 1920, 30
@@ -168,7 +172,7 @@ def card_background(work):
     return p
 
 
-def static_overlay(n, beat, on_stock, site, work, problems):
+def static_overlay(n, beat, on_stock, site, work, problems, ai_label=None):
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     if on_stock:
         shade = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -191,6 +195,8 @@ def static_overlay(n, beat, on_stock, site, work, problems):
         parts.append((text_layer(lines, AR_BOLD, size, top=330, fill=ink, stroke=outline)[0], f"beat {n} line"))
         if beat.get("source"):
             parts.append((text_layer([f"المصدر: {beat['source']}"], AR_REG, 34, top=200, fill=ink, stroke=outline)[0], f"beat {n} source"))
+    if ai_label:  # every AI image says so on screen
+        parts.append((text_layer([ai_label], AR_REG, 28, top=150, fill=ink, stroke=outline)[0], f"beat {n} AI label"))
     for layer, what in parts:
         problems += check_safe(layer, what)
         img.alpha_composite(layer)
@@ -271,11 +277,20 @@ def render(job: dict, out_dir: Path, *, pixabay_key: str | None, cache: Path) ->
 
     t = time.monotonic()
     px = stock.Pixabay(pixabay_key, job["stock"], cache) if pixabay_key else None
+    visuals = job.get("visuals") or {}
     card_bg = card_background(work)
     problems, segments, used, manifest_beats = [], [], set(), []
     for n, beat in enumerate(beats):
         clip, query, clip_path, stock_error = None, "", None, None
-        if px and beat.get("keywords") and not beat.get("end"):
+        image_path, image_error = None, None
+        if visuals and beat.get("image_prompt") and not beat.get("end") and imagegen.available():
+            try:
+                img = imagegen.generate(beat["image_prompt"], model=visuals["model"], aspect_ratio=visuals.get("aspect_ratio", "9:16"))
+                image_path = work / f"ai-{n}.png"
+                Image.open(io.BytesIO(img)).convert("RGB").save(image_path)
+            except (RuntimeError, OSError) as exc:  # no image: stock footage, else motion graphics
+                image_path, image_error = None, str(exc)[:200]
+        if image_path is None and px and beat.get("keywords") and not beat.get("end"):
             try:
                 clip, query = px.choose(beat["keywords"], used)
                 if clip:
@@ -283,15 +298,18 @@ def render(job: dict, out_dir: Path, *, pixabay_key: str | None, cache: Path) ->
                     clip_path = px.download(clip, work / "clips")
             except (RuntimeError, OSError) as exc:  # no clip: this beat is motion graphics
                 clip, clip_path, stock_error = None, None, str(exc)[:200]
-        on_stock = clip_path is not None
-        overlay = static_overlay(n, beat, on_stock, job.get("site", "orynxrobotics.com"), work, problems)
+        on_stock = clip_path is not None or image_path is not None
+        overlay = static_overlay(n, beat, on_stock, job.get("site", "orynxrobotics.com"), work, problems,
+                                 ai_label=visuals.get("label") if image_path else None)
         subs = [] if beat.get("end") else subtitle_images(n, beat, durations[n] - PAD_S, work, problems)
-        segments.append(segment(n, clip_path or card_bg, on_stock, overlay, subs, durations[n], work))
+        segments.append(segment(n, image_path or clip_path or card_bg, clip_path is not None, overlay, subs, durations[n], work))
         manifest_beats.append({"beat": n, "duration_s": round(durations[n], 2), "subtitle_screens": len(subs),
-                               "visual": ({"provider": "pixabay", "clip_id": clip.clip_id, "page_url": clip.page_url,
+                               "visual": ({"provider": "ai", "model": visuals["model"]} if image_path else
+                                          {"provider": "pixabay", "clip_id": clip.clip_id, "page_url": clip.page_url,
                                            "file_url": clip.file_url, "author": clip.author, "licence": stock.LICENCE,
                                            "query": query} if clip else "motion_graphics")}
-                              | ({"stock_error": stock_error} if stock_error else {}))
+                              | ({"stock_error": stock_error} if stock_error else {})
+                              | ({"image_error": image_error} if image_error else {}))
     timings["visuals"] = time.monotonic() - t
 
     listing = work / "segments.txt"
