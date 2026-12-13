@@ -1,0 +1,5 @@
+# Installed with --no-deps (see .github/workflows/render.yml): English voice, MIT licence.
+chatterbox-tts==0.1.7
+resemble-perth==1.0.1
+s3tokenizer==0.3.0
+conformer==0.3.2

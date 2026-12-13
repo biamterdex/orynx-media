@@ -5,7 +5,7 @@ composition.
 Job shape (written by orynx-content-engine, already approved-quality text; nothing here writes text):
 {
   "job_id": "2026-12-02-news-v3",
-  "voice": {"lang": "en", "speed": 1.0, "nfe_step": 16},
+  "voice": {"lang": "en", "engine": "chatterbox", "exaggeration": 0.5, "cfg_weight": 0.5},
   "stock": {"min_width": 1280, "min_height": 720, "min_duration_s": 4, "categories": [...],
             "preferred_tags": [...], "avoid_tags": [...]},
   "site": "orynxrobotics.com",
@@ -15,7 +15,7 @@ Job shape (written by orynx-content-engine, already approved-quality text; nothi
 The voice speaks `voice.lang` (since 13 Dec 2026 English: the voice script is the English line and the
 subtitle its Arabic version; "ar" or no lang: the subtitle is spoken, from a fully vowel-marked voice script
 made by the engine's tashkeel pipeline; SILMA's own diacritizer stays off, so it never sees partly marked text).
-The founder's voice is cloned from a reference in the secrets, one per language: VOICE_REFERENCE_OPUS_B64 +
+English is voiced by Chatterbox (engine "chatterbox"), Arabic by SILMA. The founder's voice is cloned from a reference in the secrets, one per language: VOICE_REFERENCE_OPUS_B64 +
 VOICE_REFERENCE_TEXT (Arabic), VOICE_REFERENCE_EN_OPUS_B64 + VOICE_REFERENCE_EN_TEXT (English; cloning
 English from the Arabic reference garbles it, so without the English one the render is review-only).
 With "visuals": {"provider": "gemini", "model": …, "aspect_ratio": "9:16", "label": "…"} beats that carry an
@@ -87,7 +87,37 @@ def reference(work: Path, lang: str = "ar") -> tuple[Path, str, str, str | None]
             "sample (review only)", None)
 
 
+def synthesise_chatterbox(scripts: list[str], voice: dict, work: Path) -> tuple[list[Path], str, str | None]:
+    """English with Chatterbox (Resemble AI, MIT; founder's choice, 13 Dec 2026): cloned from the reference
+    audio alone, one sentence at a time (steadier and more natural than long text), sentences joined into
+    one file per beat with a short breath between them."""
+    import re
+
+    import torch
+    from chatterbox.tts import ChatterboxTTS
+
+    ref, _, who, review_reason = reference(work, voice.get("lang", "en"))
+    torch.manual_seed(7)
+    model = ChatterboxTTS.from_pretrained(device="cpu")
+    gap = np.zeros(int(voice.get("sentence_gap_s", 0.18) * model.sr), dtype="float32")
+    paths = []
+    for n, text in enumerate(scripts):
+        pieces = []
+        for sentence in [x for x in re.split(r"(?<=[.?!])\s+", text.strip()) if x]:
+            wav = model.generate(sentence, audio_prompt_path=str(ref), exaggeration=voice.get("exaggeration", 0.5),
+                                 cfg_weight=voice.get("cfg_weight", 0.5))
+            pieces += [wav.squeeze(0).cpu().numpy().astype("float32"), gap]
+        p = work / f"voice-{n}.wav"
+        sf.write(p, np.concatenate(pieces[:-1]) if pieces else gap, model.sr)
+        paths.append(p)
+    if ref.parent == work:
+        ref.unlink()  # the founder's voice never stays on disk longer than needed
+    return paths, who, review_reason
+
+
 def synthesise(scripts: list[str], voice: dict, work: Path) -> tuple[list[Path], str, str | None]:
+    if voice.get("engine") == "chatterbox":
+        return synthesise_chatterbox(scripts, voice, work)
     from silma_tts.api import SilmaTTS
 
     lang = voice.get("lang", "ar")
@@ -330,7 +360,7 @@ def render(job: dict, out_dir: Path, *, pixabay_key: str | None, cache: Path) ->
               "no text in safe zones": [not problems, "; ".join(problems) or "ok"]}
     timings["total"] = time.monotonic() - t0
     manifest = {"job_id": job.get("job_id"), "duration_s": round(duration, 1), "size_mb": round(size_mb, 2),
-                "voice": "the founder's own recording" if who == "founder recording" else f"SILMA TTS (Apache-2.0), reference: {who}",
+                "voice": "the founder's own recording" if who == "founder recording" else f"{'Chatterbox (MIT)' if job.get('voice', {}).get('engine') == 'chatterbox' else 'SILMA TTS (Apache-2.0)'}, reference: {who}",
                 "voice_lang": job.get("voice", {}).get("lang", "ar"),
                 "review_only": who not in ("founder", "founder recording"), "music": "none",
                 **({"review_reason": review_reason} if review_reason else {}),
